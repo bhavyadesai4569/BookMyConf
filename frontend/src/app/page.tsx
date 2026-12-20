@@ -25,11 +25,14 @@ interface Booking {
   status: string;
 }
 
-// Helper to get tomorrow's date in YYYY-MM-DD format
+// Helper to get tomorrow's date in YYYY-MM-DD format (local time)
 function getDefaultDate() {
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
-  return tomorrow.toISOString().split("T")[0];
+  const y = tomorrow.getFullYear();
+  const m = String(tomorrow.getMonth() + 1).padStart(2, "0");
+  const d = String(tomorrow.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 // Format ISO timestamp to readable IST time (e.g., "10:00 AM")
@@ -45,7 +48,7 @@ function formatTimeIST(iso: string) {
 export default function HomePage() {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [selectedRoomId, setSelectedRoomId] = useState<number | null>(null);
-  const [date, setDate] = useState<string>(getDefaultDate());
+  const [date, setDate] = useState<string>("");
   const [bookings, setBookings] = useState<Booking[]>([]);
 
   // Form state
@@ -58,6 +61,12 @@ export default function HomePage() {
   // UI feedback state
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  // 0. Set the default date in the browser (avoids the Next.js prerender error)
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setDate(getDefaultDate());
+  }, []);
 
   // 1. Load rooms once on page mount
   useEffect(() => {
@@ -81,6 +90,7 @@ export default function HomePage() {
 
   useEffect(() => {
     fetchBookings();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedRoomId, date]);
 
   // 3. Submit a new booking to POST /bookings
