@@ -1,8 +1,11 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
+import AppHeader from "@/components/AppHeader";
+import RoleGuard from "@/components/RoleGuard";
+import { API_URL, AuthUser, UserRole } from "@/lib/auth";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+const ALLOWED_ROLES: UserRole[] = ["employee", "delegate", "admin"];
 
 interface Room {
   id: number;
@@ -15,17 +18,17 @@ interface Room {
   requires_approval: boolean;
 }
 
-interface Booking {
+interface BookingSlot {
   id: number;
   room_id: number;
   start_time: string;
   end_time: string;
-  attendee_count: number;
+  attendee_count: number | null;
   purpose: string;
   status: string;
+  is_mine: boolean;
 }
 
-// Helper to get tomorrow's date in YYYY-MM-DD format (local time)
 function getDefaultDate() {
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
@@ -35,7 +38,6 @@ function getDefaultDate() {
   return `${y}-${m}-${d}`;
 }
 
-// Format ISO timestamp to readable IST time (e.g., "10:00 AM")
 function formatTimeIST(iso: string) {
   return new Date(iso).toLocaleTimeString("en-IN", {
     hour: "2-digit",
@@ -45,55 +47,72 @@ function formatTimeIST(iso: string) {
   });
 }
 
-export default function HomePage() {
+function BookingWorkspace({
+  user,
+  csrfToken,
+}: {
+  user: AuthUser;
+  csrfToken: string;
+}) {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [selectedRoomId, setSelectedRoomId] = useState<number | null>(null);
   const [date, setDate] = useState<string>("");
-  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [bookings, setBookings] = useState<BookingSlot[]>([]);
 
-  // Form state
   const [startTime, setStartTime] = useState("10:00");
   const [endTime, setEndTime] = useState("11:00");
   const [attendees, setAttendees] = useState(4);
   const [purpose, setPurpose] = useState("");
   const [notes, setNotes] = useState("");
 
-  // UI feedback state
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  // 0. Set the default date in the browser (avoids the Next.js prerender error)
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setDate(getDefaultDate());
   }, []);
 
-  // 1. Load rooms once on page mount
   useEffect(() => {
-    fetch(`${API_URL}/rooms`)
-      .then((res) => res.json())
-      .then((data: Room[]) => {
+    let cancelled = false;
+    fetch(`${API_URL}/rooms`, { credentials: "include" })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("Failed to load rooms.");
+        return (await res.json()) as Room[];
+      })
+      .then((data) => {
+        if (cancelled) return;
         setRooms(data);
         if (data.length > 0) setSelectedRoomId(data[0].id);
       })
-      .catch(() => setMessage({ type: "error", text: "Could not reach backend API." }));
+      .catch(() => {
+        if (!cancelled) {
+          setMessage({ type: "error", text: "Could not load rooms from backend API." });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  // 2. Load bookings whenever the selected room or date changes
-  const fetchBookings = () => {
+  const fetchBookings = useCallback(() => {
     if (!selectedRoomId || !date) return;
-    fetch(`${API_URL}/rooms/${selectedRoomId}/bookings?date=${date}`)
-      .then((res) => res.json())
-      .then((data: Booking[]) => setBookings(data))
+    fetch(`${API_URL}/rooms/${selectedRoomId}/bookings?date=${date}`, {
+      credentials: "include",
+    })
+      .then(async (res) => {
+        if (!res.ok) return [] as BookingSlot[];
+        return (await res.json()) as BookingSlot[];
+      })
+      .then((data) => setBookings(data))
       .catch(() => setBookings([]));
-  };
+  }, [selectedRoomId, date]);
 
   useEffect(() => {
     fetchBookings();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedRoomId, date]);
+  }, [fetchBookings]);
 
-  // 3. Submit a new booking to POST /bookings
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!selectedRoomId) return;
@@ -104,7 +123,11 @@ export default function HomePage() {
     try {
       const res = await fetch(`${API_URL}/bookings`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": csrfToken,
+        },
         body: JSON.stringify({
           room_id: selectedRoomId,
           start_time: `${date}T${startTime}:00+05:30`,
@@ -115,10 +138,9 @@ export default function HomePage() {
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
-        // FastAPI returns either a string detail or a Pydantic validation list
         const errText =
           typeof data.detail === "string"
             ? data.detail
@@ -131,7 +153,7 @@ export default function HomePage() {
         });
         setPurpose("");
         setNotes("");
-        fetchBookings(); // Refresh the list right away
+        fetchBookings();
       }
     } catch {
       setMessage({ type: "error", text: "Network error while creating booking." });
@@ -145,10 +167,14 @@ export default function HomePage() {
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900 p-6 md:p-10">
       <div className="max-w-5xl mx-auto space-y-6">
-        <header>
-          <h1 className="text-3xl font-bold tracking-tight">BookMyConf</h1>
-          <p className="text-slate-600">Select a room and time slot to book (IST).</p>
-        </header>
+        <AppHeader user={user} csrfToken={csrfToken} />
+
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Conference Room Booking</h1>
+          <p className="text-slate-600 text-sm">
+            Select a room and time slot to book (IST).
+          </p>
+        </div>
 
         {/* Room Picker Cards */}
         <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -284,9 +310,7 @@ export default function HomePage() {
 
           {/* Existing Bookings for Selected Room & Date */}
           <section className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-            <h2 className="text-xl font-semibold mb-4">
-              Booked Slots on {date}
-            </h2>
+            <h2 className="text-xl font-semibold mb-4">Booked Slots on {date}</h2>
 
             {bookings.length === 0 ? (
               <p className="text-sm text-slate-500">
@@ -300,10 +324,17 @@ export default function HomePage() {
                     className="p-3 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-between"
                   >
                     <div>
-                      <p className="font-medium text-sm">{b.purpose}</p>
+                      <p className="font-medium text-sm">
+                        {b.purpose}
+                        {b.is_mine && (
+                          <span className="ml-2 text-xs text-blue-700 font-normal">
+                            (Yours)
+                          </span>
+                        )}
+                      </p>
                       <p className="text-xs text-slate-600">
-                        {formatTimeIST(b.start_time)} – {formatTimeIST(b.end_time)} ·{" "}
-                        {b.attendee_count} attendees
+                        {formatTimeIST(b.start_time)} – {formatTimeIST(b.end_time)}
+                        {b.attendee_count !== null ? ` · ${b.attendee_count} attendees` : ""}
                       </p>
                     </div>
                     <span
@@ -323,5 +354,15 @@ export default function HomePage() {
         </div>
       </div>
     </main>
+  );
+}
+
+export default function HomePage() {
+  return (
+    <RoleGuard allowedRoles={ALLOWED_ROLES}>
+      {({ user, csrf_token }) => (
+        <BookingWorkspace user={user} csrfToken={csrf_token} />
+      )}
+    </RoleGuard>
   );
 }

@@ -1,7 +1,36 @@
 from datetime import datetime, time
-from typing import Optional
+from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from app.models import BookingStatus
+from app.models import AuthProvider, BookingStatus, UserRole
+
+
+# --- Auth & User Schemas ---
+class UserOut(BaseModel):
+    id: int
+    name: str
+    email: str
+    username: Optional[str] = None
+    auth_provider: AuthProvider
+    role: UserRole
+    is_active: bool
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AuthMeOut(BaseModel):
+    user: UserOut
+    csrf_token: str
+
+
+class AuthProvidersOut(BaseModel):
+    google: bool
+    microsoft: bool
+    allowed_domain: str
+
+
+class AdminLoginRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=80)
+    password: str = Field(..., min_length=1, max_length=255)
 
 
 # --- Room Schemas ---
@@ -63,3 +92,53 @@ class BookingOut(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class BookingSlotOut(BaseModel):
+    """Privacy-safe slot summary for timeline views (FR-06, FR-22)."""
+    id: int
+    room_id: int
+    start_time: datetime
+    end_time: datetime
+    status: BookingStatus
+    is_mine: bool
+    attendee_count: Optional[int] = None
+    purpose: str
+    notes: Optional[str] = None
+
+
+# --- Role Overview Schemas ---
+class PendingBookingSummary(BaseModel):
+    id: int
+    room_name: str
+    start_time: datetime
+    end_time: datetime
+    attendee_count: int
+    purpose: str
+    status: BookingStatus
+
+
+class DelegateOverviewOut(BaseModel):
+    pending_count: int
+    pending_bookings: List[PendingBookingSummary]
+
+
+class AdminUserSummary(BaseModel):
+    id: int
+    name: str
+    email: str
+    username: Optional[str] = None
+    auth_provider: AuthProvider
+    role: UserRole
+    is_active: bool
+    created_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AdminOverviewOut(BaseModel):
+    user_count: int
+    active_room_count: int
+    booking_count: int
+    active_session_count: int
+    users: List[AdminUserSummary]
